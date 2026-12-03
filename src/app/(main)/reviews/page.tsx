@@ -57,7 +57,6 @@ export default async function ReviewsPage() {
     star,
     n: reviews.filter((r) => r.rating === star).length,
   }));
-  const needsReply = reviews.filter((r) => !r.hostReply).length;
 
   return (
     <>
@@ -102,7 +101,7 @@ export default async function ReviewsPage() {
               </span>
             </div>
             <p className="text-xs text-on-surface-variant font-medium">
-              مدیریت و تحلیل بازخوردها و پاسخگویی به مستاجران اٌوِرا
+              دیدگاه‌های مستاجران — فقط تعداد ستاره و توضیح خودشان
             </p>
           </div>
         </div>
@@ -123,8 +122,8 @@ export default async function ReviewsPage() {
             </h2>
             <p className="text-xs text-on-surface-variant leading-relaxed max-w-md">
               این بخش، دیدگاه‌های مستاجران درباره وسیله‌های شما را نشان می‌دهد.
-              با ثبت اولین وسیله و تکمیل اجاره، نظرات و امکان پاسخ‌گویی میزبان
-              در همین صفحه فعال می‌شود.
+              با ثبت اولین وسیله و تکمیل اجاره، نظرات مستاجران (ستاره و توضیح
+              آن‌ها) در همین صفحه نمایش داده می‌شود.
             </p>
             <Link
               href="/create-listing"
@@ -177,14 +176,6 @@ export default async function ReviewsPage() {
                       دیدگاه ثبت‌شده
                     </div>
                   </div>
-                  <div className="text-center px-4 py-2 rounded-xl bg-amber-50 border border-amber-200">
-                    <div className="text-2xl font-black text-amber-700">
-                      {faNumber(needsReply)}
-                    </div>
-                    <div className="text-[11px] text-amber-700">
-                      نیازمند پاسخ
-                    </div>
-                  </div>
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -227,8 +218,6 @@ export default async function ReviewsPage() {
                 rating: r.rating,
                 comment: r.comment,
                 createdAt: r.createdAt.toISOString(),
-                hostReply: r.hostReply,
-                hostReplyAt: r.hostReplyAt ? faDateTime(r.hostReplyAt) : null,
                 author: { id: r.author.id, name: r.author.name },
                 listing: {
                   id: r.listing.id,

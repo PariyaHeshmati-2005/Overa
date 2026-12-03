@@ -249,16 +249,15 @@ function ReviewsSection({
   viewerId: string | null;
   isOwner: boolean;
 }) {
-  const [sort, setSort] = useState("new");
-  const [liked, setLiked] = useState<Record<string, boolean>>({});
-  const router = useRouter();
-  const [formOpen, setFormOpen] = useState(false);
-  const [formRating, setFormRating] = useState(0);
-  const [formComment, setFormComment] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const alreadyReviewed = viewerId
-    ? reviews.some((r) => r.isMine)
-    : false;
+  /* Reviews are stars + the person's own description — nothing else. They are
+     submitted by the tenant AFTER a finished rental (successful or
+     unsuccessful) from /submit-review; no direct on-page form, no likes, no
+     badges, no reply thread. The list is simply newest-first. */
+  const sorted = useMemo(() => {
+    const list = [...reviews];
+    list.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
+    return list;
+  }, [reviews]);
 
   const counts = useMemo(() => {
     const c: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
@@ -270,15 +269,6 @@ function ReviewsSection({
   const avg = total
     ? reviews.reduce((s, r) => s + r.rating, 0) / total
     : rating;
-
-  const sorted = useMemo(() => {
-    const list = [...reviews];
-    if (sort === "new")
-      list.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
-    if (sort === "high") list.sort((a, b) => b.rating - a.rating);
-    if (sort === "low") list.sort((a, b) => a.rating - b.rating);
-    return list;
-  }, [reviews, sort]);
 
   return (
     <section
@@ -304,30 +294,13 @@ function ReviewsSection({
             ({faNumber(total)})
           </span>
         </h3>
-        {viewerId && !isOwner && !alreadyReviewed ? (
-          <button
-            type="button"
-            onClick={() => setFormOpen((v) => !v)}
-            className="text-xs font-bold text-white bg-[#7c3aed] hover:bg-[#6d28d9] px-3 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1 cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-sm">
-              {formOpen ? "close" : "edit_note"}
-            </span>
-            {formOpen ? "بستن فرم" : "ثبت نظر"}
-          </button>
-        ) : (
-          <Link
-            href="/rentals"
-            className="text-xs font-bold text-[#7c3aed] hover:text-[#6d28d9] bg-[#f5f3ff] hover:bg-[#ede9fe] px-3 py-1.5 rounded-lg transition-colors"
-            title={
-              isOwner
-                ? "برای وسیله خودتان نمی‌توانید نظر ثبت کنید"
-                : "ثبت نظر پس از اتمام اجاره، از صفحه رزروهای من"
-            }
-          >
-            ثبت نظر
-          </Link>
-        )}
+        <Link
+          href="/submit-review"
+          className="text-xs font-bold text-[#7c3aed] hover:text-[#6d28d9] bg-[#f5f3ff] hover:bg-[#ede9fe] px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap"
+          title="ثبت نظر پس از پایان اجاره (موفق یا ناموفق)، از صفحهٔ ثبت دیدگاه"
+        >
+          ثبت نظر
+        </Link>
       </div>
 
       <div className="p-5 space-y-6">
@@ -374,127 +347,15 @@ function ReviewsSection({
           </div>
         </div>
 
-        {/* In-page review form — submit right here, no redirect needed */}
-        {formOpen && viewerId && !isOwner && !alreadyReviewed && (
-          <div className="rounded-2xl border border-[#ddd6fe] bg-[#faf9ff] p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-slate-800">
-                نظر شما درباره این وسیله
-              </h4>
-              <span className="text-[10px] font-semibold text-slate-400">
-                نظرات پس از ثبت فوراً نمایش داده می‌شوند
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {[1, 2, 3, 4, 5].map((sIdx) => (
-                <button
-                  key={sIdx}
-                  type="button"
-                  onClick={() => setFormRating(sIdx)}
-                  aria-label={`${sIdx} ستاره`}
-                  className="cursor-pointer transition-transform hover:scale-110"
-                >
-                  <StarSvg filled={sIdx <= formRating} className="w-7 h-7" />
-                </button>
-              ))}
-              <span className="text-xs text-slate-400 font-medium mr-2">
-                {formRating
-                  ? `${faNumber(formRating)} از ۵`
-                  : "امتیاز را انتخاب کنید"}
-              </span>
-            </div>
-            <textarea
-              value={formComment}
-              onChange={(e) => setFormComment(e.target.value.slice(0, 2000))}
-              rows={3}
-              placeholder="تجربه خود از اجاره این وسیله را بنویسید (حداقل ۵ کاراکتر)…"
-              className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700 outline-none focus:border-[#a78bfa] focus:ring-2 focus:ring-[#ede9fe]"
-            />
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-slate-400 font-medium">
-                {faNumber(formComment.length)} / ۲۰۰۰ کاراکتر
-              </span>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (formRating < 1) {
-                    toast.error("امتیاز بین ۱ تا ۵ لازم است.");
-                    return;
-                  }
-                  if (formComment.trim().length < 5) {
-                    toast.error("متن دیدگاه کوتاه است.");
-                    return;
-                  }
-                  setSubmitting(true);
-                  try {
-                    const res = await fetch("/api/reviews", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        listingId,
-                        rating: formRating,
-                        comment: formComment.trim(),
-                      }),
-                    });
-                    const payload = await res.json().catch(() => ({}));
-                    if (!res.ok) {
-                      toast.error(payload?.error ?? "ثبت دیدگاه ممکن نشد.");
-                      return;
-                    }
-                    toast.success("دیدگاه شما با موفقیت ثبت شد.");
-                    setFormOpen(false);
-                    setFormRating(0);
-                    setFormComment("");
-                    router.refresh();
-                  } catch {
-                    toast.error("خطای شبکه؛ دوباره تلاش کنید.");
-                  } finally {
-                    setSubmitting(false);
-                  }
-                }}
-                disabled={submitting}
-                className="bg-[#7c3aed] hover:bg-[#6d28d9] disabled:opacity-60 text-white text-xs font-bold px-5 py-2 rounded-lg transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-sm">send</span>
-                {submitting ? "در حال ثبت..." : "ثبت دیدگاه"}
-              </button>
-            </div>
-          </div>
-        )}
-        {!viewerId ? (
-          <button
-            type="button"
-            onClick={() =>
-              router.push(
-                `/signin-otp?next=${encodeURIComponent(`/item-details/${listingId}`)}`,
-              )
-            }
-            className="w-full rounded-xl border border-dashed border-[#ddd6fe] bg-[#faf9ff] p-3.5 text-xs font-bold text-[#6d28d9] hover:bg-[#f5f3ff] transition-colors cursor-pointer"
-          >
-            برای ثبت نظر، ابتدا وارد حساب خود شوید
-          </button>
-        ) : null}
-
-        {/* List toolbar */}
-        <div className="flex items-center justify-between gap-3 pt-1">
-          <h4 className="text-sm font-bold text-slate-800">همه‌ی نظرات</h4>
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            aria-label="مرتب‌سازی نظرات"
-            className="text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-2 outline-none"
-          >
-            <option value="new">جدیدترین</option>
-            <option value="high">بیشترین امتیاز</option>
-            <option value="low">کمترین امتیاز</option>
-          </select>
-        </div>
+        {/* Reviews are submitted from /submit-review after a finished rental
+            (successful or unsuccessful) — no direct on-page form here. */}
 
         {/* List */}
         <div className="divide-y divide-slate-100">
           {sorted.length === 0 ? (
             <p className="text-sm text-slate-400 text-center py-6">
-              هنوز نظری ثبت نشده. اولین نفر باشید!
+              هنوز نظری ثبت نشده؛ پس از پایان اجاره، مستأجر می‌تواند اولین
+              دیدگاه را ثبت کند.
             </p>
           ) : (
             sorted.map((r) => (
@@ -507,20 +368,9 @@ function ReviewsSection({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-slate-800">
-                          {r.authorName}
-                        </span>
-                        {r.verified ? (
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-100 px-1.5 py-0.5 rounded-md">
-                            اجاره‌کننده‌ی تأییدشده
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-bold text-slate-600 bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded-md">
-                            کاربر اٌوِرا
-                          </span>
-                        )}
-                      </div>
+                      <span className="text-sm font-bold text-slate-800">
+                        {r.authorName}
+                      </span>
                       <span className="text-[11px] text-slate-400 font-medium">
                         {faDate(r.createdAt)}
                       </span>
@@ -531,46 +381,6 @@ function ReviewsSection({
                     <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mt-2 text-justify whitespace-pre-line">
                       {r.comment}
                     </p>
-                    {r.hostReply ? (
-                      <div className="mt-3 rounded-xl bg-slate-50 border border-slate-200 p-3 flex items-start gap-2">
-                        <span className="material-symbols-outlined text-[#7c3aed] text-lg shrink-0 mt-0.5">
-                          reply
-                        </span>
-                        <div className="text-xs leading-relaxed text-slate-600">
-                          <strong className="text-[#7c3aed] block mb-0.5">
-                            پاسخ اجاره‌دهنده:
-                          </strong>
-                          {r.hostReply}
-                        </div>
-                      </div>
-                    ) : null}
-                    <div className="flex items-center gap-4 mt-2.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setLiked((m) => ({ ...m, [r.id]: !m[r.id] }))
-                        }
-                        className={`inline-flex items-center gap-1.5 text-[11px] font-semibold transition-colors ${
-                          liked[r.id]
-                            ? "text-[#7c3aed]"
-                            : "text-slate-400 hover:text-[#7c3aed]"
-                        }`}
-                      >
-                        <svg
-                          className={`w-4 h-4 stroke-current ${liked[r.id] ? "fill-[#ede9fe]" : ""}`}
-                          fill="none"
-                          strokeWidth="1.8"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            d="M14 9V5a3 3 0 00-3-3l-4 9v11h11.28a2 2 0 002-1.7l1.38-9a2 2 0 00-2-2.3H14z M7 22H4a2 2 0 01-2-2v-7a2 2 0 012-2h3"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          ></path>
-                        </svg>
-                        مفید بود
-                      </button>
-                    </div>
                   </div>
                 </div>
               </article>

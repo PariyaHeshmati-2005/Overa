@@ -6,6 +6,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
   RESERVATION_STATUS_LABELS,
+  isReviewableOutcome,
   type ReservationStatus,
 } from "@/lib/rental-state";
 import { faDate, faToman, toPersianDigits } from "@/lib/format";
@@ -124,16 +125,21 @@ export default async function SubmitReviewPage({
 
   /* ---------- No (or unusable) reservation picked: friendly chooser ---------- */
   if (!rawReservation) {
-    const completed = await db.reservation.findMany({
+    // Every finished rental of the viewer AS RENTER — successful (COMPLETED)
+    // or unsuccessful (refused a damaged item at hand-over) — can be reviewed.
+    const finished = await db.reservation.findMany({
       where: {
-        status: "COMPLETED",
-        OR: [{ renterId: user.id }, { hostId: user.id }],
+        renterId: user.id,
+        OR: [
+          { status: "COMPLETED" },
+          { status: "CANCELLED", deliveryStatus: "REFUSED_DAMAGE" },
+        ],
       },
       orderBy: { updatedAt: "desc" },
       include: { listing: { include: listingInclude } },
     });
-    const pending = completed.filter((r) => !reviewedIds.has(r.id));
-    const done = completed.filter((r) => reviewedIds.has(r.id));
+    const pending = finished.filter((r) => !reviewedIds.has(r.id));
+    const done = finished.filter((r) => reviewedIds.has(r.id));
 
     return (
       <div className="min-h-screen bg-[#f8fafc] text-slate-800 antialiased selection:bg-m3-primary selection:text-white">
@@ -144,16 +150,16 @@ export default async function SubmitReviewPage({
           <InfoState
             icon="info"
             title="اجاره‌ای برای ثبت دیدگاه انتخاب نشده است"
-            text="برای ثبت دیدگاه، یکی از اجاره‌های تکمیل‌شده‌ی خود را از فهرست زیر انتخاب کنید. دیدگاه‌ها فقط برای اجاره‌های وضعیت «تکمیل شده» فعال می‌شوند."
+            text="برای ثبت دیدگاه، یکی از اجاره‌های پایان‌یافته‌ی خود (موفق یا ناموفق) را از فهرست زیر انتخاب کنید. بعد از هر اجارهٔ موفق یا ناموفق می‌توانید تجربه‌تان را با تعداد ستاره و توضیح ثبت کنید."
           />
           {pending.length === 0 && done.length === 0 ? (
             <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 text-center space-y-3">
               <p className="text-sm font-bold text-slate-800">
-                هنوز اجاره‌ی تکمیل‌شده‌ای ندارید.
+                هنوز اجاره‌ی پایان‌یافته‌ای ندارید.
               </p>
               <p className="text-xs text-slate-500 leading-relaxed">
-                پس از پایان اولین اجاره (وضعیت «اجاره تکمیل شد»)، دکمه ثبت
-                دیدگاه همین‌جا برای شما فعال می‌شود.
+                پس از پایان اولین اجاره (موفق یا ناموفق)، دکمه ثبت دیدگاه
+                همین‌جا برای شما فعال می‌شود.
               </p>
               <Link
                 className="inline-flex items-center justify-center gap-2 bg-m3-primary hover:bg-m3-primary/90 text-white font-bold py-2.5 px-6 rounded-xl text-sm transition-colors"
@@ -303,15 +309,34 @@ export default async function SubmitReviewPage({
     );
   }
 
-  if (reservation.status !== "COMPLETED") {
+  if (reservation.renterId !== user.id) {
+    return renderShell(
+      <InfoState
+        icon="lock"
+        title="ثبت دیدگاه بر عهدهٔ مستأجر است"
+        text="پس از هر اجارهٔ موفق یا ناموفق، دیدگاه را مستأجر با تعداد ستاره و توضیح خودش ثبت می‌کند."
+      >
+        <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+          <Link
+            className="flex-1 bg-m3-primary hover:bg-m3-primary/90 text-white font-bold py-2.5 rounded-xl text-sm transition-colors"
+            href="/reviews"
+          >
+            مشاهده دیدگاه‌های من
+          </Link>
+        </div>
+      </InfoState>,
+    );
+  }
+
+  if (!isReviewableOutcome(reservation.status, reservation.deliveryStatus)) {
     const statusLabel =
       RESERVATION_STATUS_LABELS[reservation.status as ReservationStatus] ??
       reservation.status;
     return renderShell(
       <InfoState
         icon="hourglass"
-        title="این اجاره هنوز تکمیل نشده است"
-        text={`ثبت دیدگاه پس از تکمیل اجاره امکان‌پذیر است. وضعیت فعلی این رزرو: «${statusLabel}».`}
+        title="این اجاره هنوز به پایان نرسیده است"
+        text={`ثبت دیدگاه پس از پایان اجاره (موفق یا ناموفق) امکان‌پذیر است. وضعیت فعلی این رزرو: «${statusLabel}».`}
       >
         <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
           <Link

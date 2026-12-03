@@ -1,8 +1,6 @@
 import { db } from "@/lib/db";
 import { jsonError, jsonOk, requireUser } from "@/lib/api";
 import { notifyAdmins, type NotifyDb } from "@/lib/admin-notify";
-import { faCountWord } from "@/lib/format";
-import { createHostAutoComment } from "@/lib/host-comments";
 import { assertOtpStageAllowed, consumeReservationOtp, isReservationOtpStage, normalizeOtpCode, OtpError } from "@/lib/reservation-otp";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -10,12 +8,12 @@ type Ctx = { params: Promise<{ id: string }> };
 /**
  * POST /api/reservations/[id]/otp/verify — verify a one-time code and apply
  * the guarded reservation state change in ONE transaction:
- *   - DELIVERY_RECEIVED (renter, DELIVERED): → RENTAL_ACTIVE + actualStartAt
- *     + the daily-rate rent is charged from the renter's wallet (the rental
- *     process starts AFTER the «سلامت تحویل گرفتم» confirmation).
+ *   - DELIVERY_RECEIVED (renter, DELIVERED): → RENTAL_ACTIVE + actualStartAt.
+ *     No money moves here — the rent is settled afterwards by the renter's
+ *     explicit «پرداخت اجاره» (pay_rent) action with Overa's 8% commission.
  *   - RETURN_RECEIVED   (host, RETURN_REQUESTED): → COMPLETED + the deposit is
- *     released automatically to the renter's wallet + a successful-rental
- *     comment is recorded on the host's reviews.
+ *     released automatically to the renter's wallet + the renter is invited to
+ *     submit their own review (stars + comment) for this successful rental.
  * The status guard (`updateMany` on the expected status) is re-evaluated
  * inside the transaction, so concurrent clicks / stale tabs can never apply
  * the same transition twice, and a code consumed by a failed transition is
@@ -123,28 +121,12 @@ export async function POST(req: Request, ctx: Ctx) {
 
         if (stage === "DELIVERY_RECEIVED") {
           // Renter confirms receipt («سلامت تحویل گرفتم») → the rental process
-          // STARTS here: the daily-rate rent (days × dailyPrice) is charged
-          // NOW — after the confirmation — from the renter's wallet to the
-          // host, and the real start time is recorded. The deposit was
-          // already escrowed BEFORE this confirmation (pay stage).
-          // Wallet guard: the rent (daily rate × days) must be covered by the
-          // renter's balance — otherwise the whole verification (and the
-          // consumed code) rolls back and the client is told to top up first.
-          // Renter's 4% platform service fee — charged together with the
-          // rent at receipt confirmation and recorded as its own ledger row.
-          const platformFee = Math.round(reservation.subtotal * 0.04);
-          const renterCharge = reservation.subtotal + platformFee;
-          const renter = await tx.user.findUnique({
-            where: { id: reservation.renterId },
-            select: { walletBalance: true },
-          });
-          if (!renter || renter.walletBalance < renterCharge) {
-            throw new OtpError(
-              `برای شروع دورهٔ اجاره، هزینهٔ اجارهٔ ${reservation.days} روزه (${reservation.subtotal.toLocaleString("fa-IR")} تومان) + کارمزد خدمات پلتفرم ۴٪ (${platformFee.toLocaleString("fa-IR")} تومان) باید از کیف پول پرداخت شود؛ موجودی کیف پول شما کافی نیست؛ لطفاً ابتدا کیف پول را شارژ کنید.`,
-              402,
-              { needTopup: true, needed: renterCharge, currentBalance: renter?.walletBalance ?? 0 },
-            );
-          }
+          // STARTS here: the real start time is recorded and the order becomes
+          // RENTAL_ACTIVE. NO money moves at this point — the daily-rate rent
+          // (days × dailyPrice) is settled by the renter's explicit
+          // «پرداخت اجاره» action (pay_rent): Overa keeps an 8% commission and
+          // the remaining 92% is deposited into the host's wallet. The deposit
+          // was already escrowed BEFORE this confirmation (pay stage).
           const claimed = await tx.reservation.updateMany({
             where: { id: reservation.id, status: "DELIVERED", renterId: user.id },
             data: {
@@ -159,53 +141,12 @@ export async function POST(req: Request, ctx: Ctx) {
               409,
             );
           }
-          // Daily-rate rent ledger (sandbox): renter debited, host credited.
-          await tx.walletTransaction.create({
-            data: {
-              userId: reservation.renterId,
-              type: "RENTAL_PAYMENT",
-              amount: -reservation.subtotal,
-              reference: reservation.code,
-              description: `هزینهٔ اجارهٔ روزانه (${reservation.days} روز × نرخ روزانه) ${reservation.code} — پس از تأیید دریافت کالا — حالت شبیه‌سازی`,
-              status: "COMPLETED",
-            },
-          });
-          // Platform service fee ledger (sandbox): the renter's 4% fee gets
-          // its own wallet-statement row (see WalletClient PLATFORM_FEE).
-          await tx.walletTransaction.create({
-            data: {
-              userId: reservation.renterId,
-              type: "PLATFORM_FEE",
-              amount: -platformFee,
-              reference: reservation.code,
-              description: `کارمزد خدمات پلتفرم (۴٪ از مبلغ اجاره) ${reservation.code} — پس از تأیید دریافت کالا — حالت شبیه‌سازی`,
-              status: "COMPLETED",
-            },
-          });
-          await tx.walletTransaction.create({
-            data: {
-              userId: reservation.hostId,
-              type: "RENTAL_PAYMENT",
-              amount: reservation.subtotal,
-              reference: reservation.code,
-              description: `دریافت هزینهٔ اجارهٔ روزانه (${reservation.days} روز) ${reservation.code} — حالت شبیه‌سازی`,
-              status: "COMPLETED",
-            },
-          });
-          await tx.user.update({
-            where: { id: reservation.renterId },
-            data: { walletBalance: { decrement: renterCharge } },
-          });
-          await tx.user.update({
-            where: { id: reservation.hostId },
-            data: { walletBalance: { increment: reservation.subtotal } },
-          });
           await tx.reservationEvent.create({
             data: {
               reservationId: reservation.id,
               actor: "renter",
               type: "CONFIRM_DELIVERY",
-              message: `دریافت کالا با کد یک‌بارمصرف توسط مستأجر تأیید شد؛ روند اجاره آغاز شد و هزینهٔ اجارهٔ روزانه (${reservation.days} روز — ${reservation.subtotal.toLocaleString("fa-IR")} تومان) + کارمزد خدمات پلتفرم ۴٪ (${platformFee.toLocaleString("fa-IR")} تومان) از کیف پول کسر گردید (شبیه‌سازی).`,
+              message: `دریافت کالا با کد یک‌بارمصرف توسط مستأجر تأیید شد؛ روند اجاره آغاز شد. هزینهٔ اجارهٔ روزانه (${reservation.days} روز — ${reservation.subtotal.toLocaleString("fa-IR")} تومان) با دکمهٔ «پرداخت اجاره» تسویه می‌شود (کارمزد اٌوِرا ۸٪ از آن کسر و مابقی به کیف پول میزبان واریز می‌گردد).`,
             },
           });
           await tx.notification.create({
@@ -213,8 +154,17 @@ export async function POST(req: Request, ctx: Ctx) {
               userId: reservation.hostId,
               type: "RESERVATION",
               title: "دریافت کالا تأیید شد",
-              body: `مستأجر دریافت «${reservation.code}» را تأیید کرد؛ روند اجاره فعال شد و هزینهٔ اجارهٔ روزانه کسر گردید.`,
+              body: `مستأجر دریافت «${reservation.code}» را تأیید کرد؛ روند اجاره فعال شد. پس از «پرداخت اجاره» توسط مستأجر، سهم شما (۹۲٪ هزینهٔ اجاره) به کیف پولتان واریز می‌شود.`,
               link: "/host-dashboard",
+            },
+          });
+          await tx.notification.create({
+            data: {
+              userId: reservation.renterId,
+              type: "RESERVATION",
+              title: "اجاره فعال شد — نوبت پرداخت اجاره",
+              body: `دریافت «${reservation.code}» تأیید و اجاره فعال شد. اکنون دکمهٔ «پرداخت اجاره» (${reservation.subtotal.toLocaleString("fa-IR")} تومان + کارمزد اٌوِرا ۸٪) در صفحهٔ روند اجاره فعال است؛ پرداخت آزمایشی را انجام دهید.`,
+              link: `/rental-lifecycle/${reservation.id}`,
             },
           });
           return { status: "RENTAL_ACTIVE" };
@@ -273,35 +223,18 @@ export async function POST(req: Request, ctx: Ctx) {
               : "بازگشت کالا با کد یک‌بارمصرف توسط میزبان تأیید شد؛ اجاره تکمیل شد.",
           },
         });
-        // Successful-rental comment on the host's reviews — the text carries
-        // the host's cumulative successful-rental counter (incl. this one).
-        const successCount =
-          (await tx.reservation.count({
-            where: {
-              hostId: reservation.hostId,
-              status: "COMPLETED",
-              claims: { none: {} },
-            },
-          })) ?? 0;
-        await createHostAutoComment({
-          listingId: reservation.listingId,
-          authorId: reservation.renterId,
-          reservationId: reservation.id,
-          rating: 5,
-          comment: `${faCountWord(successCount)} اجاره موفق — کالا سالم تحویل داده شد و ودیعه به‌صورت خودکار به کیف پول مستأجر آزاد شد`,
-          hostId: reservation.hostId,
-          reservationCode: reservation.code,
-          title: "یک اجاره موفق در نظرات شما ثبت شد",
-        });
+        // No automatic review is written anymore: after EVERY rental —
+        // successful or unsuccessful — the renter themselves submits their
+        // stars + comment from /submit-review (see the invitation below).
         await tx.notification.create({
           data: {
             userId: reservation.renterId,
-            type: "RESERVATION",
-            title: "بازگشت کالا تأیید شد",
+            type: "REVIEW",
+            title: "اجاره تکمیل شد — دیدگاه خود را ثبت کنید",
             body: depositWasHeld
-              ? `میزبان بازگشت «${reservation.code}» را تأیید کرد؛ اجاره تکمیل و ودیعه به‌صورت خودکار به کیف پول شما واریز شد.`
-              : `میزبان بازگشت «${reservation.code}» را تأیید کرد؛ اجاره تکمیل شد.`,
-            link: "/rentals",
+              ? `میزبان بازگشت «${reservation.code}» را تأیید کرد؛ اجاره تکمیل و ودیعه به‌صورت خودکار به کیف پول شما واریز شد. لطفاً تجربهٔ خود را با تعداد ستاره و توضیح ثبت کنید.`
+              : `میزبان بازگشت «${reservation.code}» را تأیید کرد؛ اجاره تکمیل شد. لطفاً تجربهٔ خود را با تعداد ستاره و توضیح ثبت کنید.`,
+            link: `/submit-review?reservation=${reservation.id}`,
           },
         });
         // Oversight: the admin must know this rental closed successfully.

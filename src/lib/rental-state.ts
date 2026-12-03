@@ -17,12 +17,15 @@
  * Money flow (sandbox): the DEPOSIT (ودیعه) is charged at the pay stage
  * (before the item is handed over and before the renter's «سلامت تحویل
  * گرفتم» confirmation); the DAILY-RATE rent (days × dailyPrice) is charged
- * only AFTER the renter confirms receipt (→ RENTAL_ACTIVE). On a healthy
- * return the deposit is released automatically to the renter's wallet; on a
- * declared damage the order goes to DISPUTED and ONLY the admin dashboard
- * («اعلام خسارت‌ها») settles it with a percent ruling (chat + verdict within
- * one week). `refuse_delivery` voids the order and releases the deposit back
- * to the renter's wallet.
+ * by the renter's explicit «پرداخت اجاره» action (pay_rent) AFTER the receipt
+ * confirmation — entering RENTAL_ACTIVE itself never moves money. Overa keeps
+ * an 8% commission (PLATFORM_FEE) of the rent and the remaining 92% is
+ * deposited into the host's wallet. On a healthy return the deposit is
+ * released automatically to the renter's wallet; on a declared damage the
+ * order goes to DISPUTED and ONLY the admin dashboard («اعلام خسارت‌ها»)
+ * settles it with a percent ruling (chat + verdict within one week).
+ * `refuse_delivery` voids the order and releases the deposit back to the
+ * renter's wallet.
  */
 import crypto from "node:crypto";
 
@@ -100,6 +103,11 @@ export type ReservationAction =
   | "declare_damage"
   | "dispute"
   | "refuse_delivery"
+  // Explicit rent settlement («پرداخت اجاره») AFTER the receipt confirmation:
+  // charges the rent from the renter's wallet, keeps Overa's 8% commission
+  // and deposits the remaining 92% into the host's wallet. Self-transition —
+  // the reservation stays RENTAL_ACTIVE; idempotency comes from rentPaidAt.
+  | "pay_rent"
   | "cancel";
 
 /** Which side (renter / host / admin) may perform each action. */
@@ -110,6 +118,8 @@ export const ACTION_ACTORS: Record<ReservationAction, ("renter" | "host" | "admi
   pay: ["renter"],
   deliver: ["host"],
   confirm_delivery: ["renter"],
+  // The renter settles the rent («پرداخت اجاره») while the rental is active.
+  pay_rent: ["renter"],
   request_return: ["renter"],
   confirm_return: ["host"],
   complete_inspection: ["renter", "host"],
@@ -187,6 +197,9 @@ const TRANSITIONS: Record<ReservationStatus, Partial<Record<ReservationAction, R
     refuse_delivery: "CANCELLED",
   },
   RENTAL_ACTIVE: {
+    // Rent settlement keeps the reservation in RENTAL_ACTIVE (self-loop);
+    // double payment is blocked by the rentPaidAt guard in the API.
+    pay_rent: "RENTAL_ACTIVE",
     request_return: "RETURN_REQUESTED",
     // Mid-rental damage/dispute (item broke during the rental): the order
     // goes to the admin dashboard's «اعلام خسارت‌ها» queue.
@@ -233,6 +246,23 @@ export function assertTransition(
 
 export function allowedActions(status: ReservationStatus): ReservationAction[] {
   return Object.keys(TRANSITIONS[status] ?? {}) as ReservationAction[];
+}
+
+/**
+ * Rental outcomes after which the RENTER may submit a review (stars +
+ * comment) for the listing — a SUCCESSFUL rental (COMPLETED, including damage
+ * cases closed by the admin's ruling, which also end COMPLETED) or an
+ * UNSUCCESSFUL one (renter refused the damaged item at hand-over → CANCELLED
+ * with deliveryStatus REFUSED_DAMAGE). Everything else (pending, active,
+ * plain cancellations before hand-over) is not reviewable.
+ */
+export function isReviewableOutcome(
+  status: string,
+  deliveryStatus?: string | null,
+): boolean {
+  if (status === "COMPLETED") return true;
+  if (status === "CANCELLED" && deliveryStatus === "REFUSED_DAMAGE") return true;
+  return false;
 }
 
 export function canAct(

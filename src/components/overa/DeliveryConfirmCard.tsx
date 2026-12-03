@@ -64,7 +64,7 @@ export default function DeliveryConfirmCard({
         return;
       }
       toast.success(
-        "فرآیند اجاره متوقف شد؛ ودیعه به کیف پول شما واریز و یک اجاره ناموفق در نظرات میزبان ثبت شد.",
+        "فرآیند اجاره متوقف شد و ودیعه به کیف پول شما واریز شد؛ می‌توانید تجربهٔ خود را از این اجارهٔ ناموفق در «ثبت دیدگاه» ثبت کنید.",
         { duration: 6000 },
       );
       onSettled?.();
@@ -184,7 +184,7 @@ export default function DeliveryConfirmCard({
               reservationId={reservationId}
               stage="DELIVERY_RECEIVED"
               requestLabel="سالم تحویل گرفتم"
-              successMessage="تحویل کالا با موفقیت تأیید شد و دوره اجاره شما آغاز گردید."
+              successMessage="تحویل کالا با موفقیت تأیید و اجاره فعال شد؛ اکنون دکمهٔ «پرداخت اجاره» برای تسویهٔ هزینهٔ اجاره فعال است."
               onVerified={onSettled}
             />
           </div>
@@ -215,7 +215,10 @@ export default function DeliveryConfirmCard({
                 وجه اجاره نیز بازگردانده می‌شود (شبیه‌سازی).
               </li>
               <li>میزبان و کارشناسان اٌوِرا بلافاصله مطلع می‌شوند.</li>
-              <li>یک اجارهٔ ناموفق در بخش نظرات میزبان ثبت می‌شود.</li>
+              <li>
+                این اجاره «ناموفق» ثبت می‌شود و می‌توانید تجربهٔ خود را با تعداد
+                ستاره و توضیح در بخش ثبت دیدگاه بنویسید.
+              </li>
             </ul>
             <textarea
               value={refuseNote}

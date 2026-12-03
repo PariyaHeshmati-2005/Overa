@@ -14,6 +14,7 @@ import { formatJalaliIso } from "@/lib/jalali";
 import type { ReservationAction } from "@/lib/rental-state";
 import DeliveryConfirmCard from "@/components/overa/DeliveryConfirmCard";
 import ReturnConfirmCard from "@/components/overa/ReturnConfirmCard";
+import RentPaymentCard from "@/components/overa/RentPaymentCard";
 import SignatureCard from "@/components/overa/SignatureCard";
 import MapView from "@/components/overa/MapView";
 
@@ -42,6 +43,10 @@ export type LifecycleReservation = {
   deliveryNote?: string | null;
   /** Timestamp of the renter's verified digital signature (null = unsigned). */
   signedByRenterAt?: string | null;
+  /** Rent settlement timestamp (null = «پرداخت اجاره» not done yet). */
+  rentPaidAt?: string | null;
+  /** Recorded 8% Overa commission (Toman) of the settled rent. */
+  rentFee?: number | null;
   listing: {
     id: string;
     title: string;
@@ -213,7 +218,8 @@ const EVENT_META: Record<string, { title: string; icon: string }> = {
   REJECT: { title: "رد درخواست", icon: "cancel" },
   CONFIRM_AGREEMENT: { title: "تایید قرارداد", icon: "draw" },
   SIGN_AGREEMENT: { title: "امضای دیجیتال قرارداد", icon: "fingerprint" },
-  PAY: { title: "پرداخت اجاره", icon: "lock_open" },
+  PAY: { title: "پرداخت ودیعه", icon: "lock_open" },
+  PAY_RENT: { title: "پرداخت اجاره (کارمزد ۸٪ اٌوِرا)", icon: "payments" },
   DELIVER: { title: "ثبت تحویل کالا", icon: "local_shipping" },
   CONFIRM_DELIVERY: { title: "تایید دریافت کالا", icon: "package_2" },
   REQUEST_RETURN: { title: "ثبت بازگشت کالا", icon: "replay" },
@@ -351,7 +357,7 @@ export default function RentalLifecycleClient({
     if (role === "renter") {
       nextStep = {
         title: "دریافت کالا را با کد یک‌بارمصرف تأیید کنید",
-        body: "کالا را بازرسی کنید؛ در صورت سلامت، کارت «تأیید دریافت کالا» را با کد صادرشده تکمیل کنید؛ با تأیید شما روند اجاره آغاز و هزینهٔ اجارهٔ روزانه کسر می‌شود.",
+        body: "کالا را بازرسی کنید؛ در صورت سلامت، کارت «تأیید دریافت کالا» را با کد صادرشده تکمیل کنید. با تأیید شما اجاره فعال می‌شود و سپس دکمهٔ «پرداخت اجاره» برای تسویهٔ هزینهٔ اجاره فعال خواهد شد.",
         icon: "package_2",
         anchor: "#delivery",
       };
@@ -360,15 +366,23 @@ export default function RentalLifecycleClient({
     }
   } else if (status === "RENTAL_ACTIVE") {
     if (role === "renter") {
-      nextStep = {
-        title: "در پایان دوره اجاره، بازگشت کالا را ثبت کنید",
-        // No anchor jump: the «ثبت بازگشت کالا» panel renders directly below
-        // this card, so on the return day the action is already open.
-        body: `مهلت عودت ${formatJalaliIso(r.endDate.slice(0, 10))} است؛ کارت «ثبت بازگشت کالا» در همین‌جا باز است.`,
-        icon: "replay",
-      };
+      nextStep = !r.rentPaidAt
+        ? {
+            title: "دکمهٔ «پرداخت اجاره» را بزنید و تسویه را انجام دهید",
+            body: `با تأیید دریافت کالا اجاره فعال شد؛ اکنون هزینهٔ اجارهٔ ${faToman(r.subtotal)} تومان (۸٪ کارمزد اٌوِرا کسر و مابقی به کیف پول میزبان واریز می‌شود) را با درگاه آزمایشی پرداخت کنید.`,
+            icon: "payments",
+          }
+        : {
+            title: "در پایان دوره اجاره، بازگشت کالا را ثبت کنید",
+            // No anchor jump: the «ثبت بازگشت کالا» panel renders directly below
+            // this card, so on the return day the action is already open.
+            body: `اجاره پرداخت شده است. مهلت عودت ${formatJalaliIso(r.endDate.slice(0, 10))} است؛ کارت «ثبت بازگشت کالا» در همین‌جا باز است.`,
+            icon: "replay",
+          };
     } else {
-      waitingOnOther = "دوره اجاره فعال است؛ در انتظار ثبت بازگشت از سوی مستأجر.";
+      waitingOnOther = !r.rentPaidAt
+        ? "دوره اجاره فعال است؛ در انتظار «پرداخت اجاره» از سوی مستأجر (سهم ۹۲٪ شما به کیف پولتان واریز می‌شود)."
+        : "دوره اجاره فعال است؛ در انتظار ثبت بازگشت از سوی مستأجر.";
     }
   } else if (status === "RETURN_REQUESTED") {
     if (role === "host") {
@@ -400,12 +414,24 @@ export default function RentalLifecycleClient({
     if (role === "renter") {
       nextStep = {
         title: "دیدگاه خود را درباره این اجاره ثبت کنید",
-        body: "تجربه شما به میزبان و اجاره‌کنندگان بعدی کمک می‌کند.",
+        body: "فقط تعداد ستاره‌ها و توضیح خودتان کافی است؛ تجربهٔ شما به میزبان و اجاره‌کنندگان بعدی کمک می‌کند.",
         icon: "rate_review",
+        anchor: "#highlight",
       };
     } else {
       waitingOnOther = "این سفارش با موفقیت تکمیل شد.";
     }
+  } else if (
+    status === "CANCELLED" &&
+    r.deliveryStatus === "REFUSED_DAMAGE" &&
+    role === "renter"
+  ) {
+    nextStep = {
+      title: "این اجاره ناکام ماند — دیدگاه خود را ثبت کنید",
+      body: "چون هنگام تحویل خسارت اعلام کردید، می‌توانید تجربهٔ خود را با تعداد ستاره و توضیح ثبت کنید.",
+      icon: "rate_review",
+      anchor: "#highlight",
+    };
   }
   /* OTP-gated actions never render as plain buttons: the renter's delivery
      confirmation and the host's RETURN_REQUESTED confirmation go through the
@@ -578,7 +604,10 @@ export default function RentalLifecycleClient({
       </nav>
 
       {/* Order Highlight Card (source screen-4 composition) */}
-      <div className="bg-white rounded-2xl p-5 border border-purple-100 shadow-sm flex flex-col md:flex-row items-center justify-between gap-5">
+      <div
+        id="highlight"
+        className="bg-white rounded-2xl p-5 border border-purple-100 shadow-sm flex flex-col md:flex-row items-center justify-between gap-5 scroll-mt-24"
+      >
         <div className="space-y-2 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span
@@ -620,17 +649,22 @@ export default function RentalLifecycleClient({
               <span className="material-symbols-outlined text-sm">chat</span>
               گفتگو
             </button>
-            {role === "renter" && status === "COMPLETED" && (
-              <Link
-                href={`/submit-review?reservation=${r.id}`}
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded border border-purple-200 text-m3-primary font-semibold hover:bg-surface-container transition-colors"
-              >
-                <span className="material-symbols-outlined text-sm">
-                  rate_review
-                </span>
-                ثبت دیدگاه
-              </Link>
-            )}
+            {/* After EVERY finished rental — successful OR unsuccessful — the
+                renter can submit their stars + description. */}
+            {role === "renter" &&
+              (status === "COMPLETED" ||
+                (status === "CANCELLED" &&
+                  r.deliveryStatus === "REFUSED_DAMAGE")) && (
+                <Link
+                  href={`/submit-review?reservation=${r.id}`}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded border border-purple-200 text-m3-primary font-semibold hover:bg-surface-container transition-colors"
+                >
+                  <span className="material-symbols-outlined text-sm">
+                    rate_review
+                  </span>
+                  ثبت دیدگاه
+                </Link>
+              )}
           </div>
         </div>
         {image ? (
@@ -1468,6 +1502,34 @@ export default function RentalLifecycleClient({
           (one press, no jump); the host gets the OTP healthy-return /
           damage-declaration card in the same spot. Every action lands in the
           «رویدادهای این اجاره» timeline below. */}
+      {/* Rent settlement — appears right AFTER «سالم تحویل گرفتم»: the renter
+          pays the rent through the TEST gateway; Overa keeps 8% and the
+          remaining 92% lands in the host's wallet. */}
+      {!terminal &&
+        role === "renter" &&
+        status === "RENTAL_ACTIVE" &&
+        !r.rentPaidAt && (
+          <RentPaymentCard
+            reservationId={r.id}
+            code={r.code}
+            listingTitle={r.listing.title}
+            days={r.days}
+            subtotal={r.subtotal}
+            viewerWalletBalance={viewerWalletBalance}
+          />
+        )}
+      {r.rentPaidAt && (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3.5 text-xs text-emerald-800 font-semibold flex items-center gap-2">
+          <span className="material-symbols-outlined text-emerald-600 text-base">
+            verified
+          </span>
+          اجاره پرداخت شده است
+          {typeof r.rentFee === "number"
+            ? ` — کارمزد اٌوِرا (۸٪): ${faToman(r.rentFee)} تومان`
+            : ""}
+          .
+        </div>
+      )}
       {!terminal && role === "renter" && status === "RENTAL_ACTIVE" && (
         <div className="rounded-2xl border border-purple-100 bg-white shadow-sm p-4 space-y-3">
           <div className="flex items-center gap-2">

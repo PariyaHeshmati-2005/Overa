@@ -109,6 +109,10 @@ export default async function RentalLifecyclePage({
           signedByRenterAt: reservation.signedByRenterAt
             ? reservation.signedByRenterAt.toISOString()
             : null,
+          rentPaidAt: reservation.rentPaidAt
+            ? reservation.rentPaidAt.toISOString()
+            : null,
+          rentFee: reservation.rentFee ?? null,
           listing: {
             id: reservation.listing.id,
             title: reservation.listing.title,

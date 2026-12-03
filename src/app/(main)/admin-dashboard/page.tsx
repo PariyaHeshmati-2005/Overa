@@ -100,6 +100,9 @@ export default async function AdminDashboardPage() {
       take: 8,
     }),
     db.user.findMany({
+      // The platform treasury account (isPlatform) is not a registrant and is
+      // managed exclusively from /admin-wallet — keep it out of user queues.
+      where: { isPlatform: false },
       select: {
         id: true,
         name: true,

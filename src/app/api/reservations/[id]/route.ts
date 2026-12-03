@@ -1,8 +1,7 @@
 import { db } from "@/lib/db";
 import { jsonError, jsonOk, requireUser } from "@/lib/api";
 import { notifyAdmins, type NotifyDb } from "@/lib/admin-notify";
-import { faCountWord } from "@/lib/format";
-import { createHostAutoComment } from "@/lib/host-comments";
+import { ensurePlatformAccount, OVERA_FEE_PERCENT, overaFee } from "@/lib/platform";
 import {
   assertTransition,
   canAct,
@@ -96,10 +95,20 @@ export async function PATCH(req: Request, ctx: Ctx) {
   // Wallet rule: balances can never go negative. The renter's sandbox payment
   // is drawn from their wallet — when the balance is insufficient the client
   // is told to top up FIRST (extra.needTopup drives the «شارژ کیف پول»
-  // redirect in the UI). The pay stage charges the DEPOSIT (ودیعه) ONLY — the
-  // daily-rate rent is charged after the renter confirms receipt (OTP flow).
-  const payCost = action === "pay" ? reservation.deposit : 0;
-  if (action === "pay" && actor === "renter" && user.walletBalance < payCost) {
+  // redirect in the UI). The pay stage charges the DEPOSIT (ودیعه) ONLY; the
+  // daily-rate rent is settled by the explicit «پرداخت اجاره» (pay_rent)
+  // action after the renter confirms receipt.
+  const payCost =
+    action === "pay"
+      ? reservation.deposit
+      : action === "pay_rent"
+        ? reservation.subtotal
+        : 0;
+  if (
+    (action === "pay" || action === "pay_rent") &&
+    actor === "renter" &&
+    user.walletBalance < payCost
+  ) {
     return jsonError(
       `موجودی کیف پول شما (${user.walletBalance.toLocaleString("fa-IR")} تومان) برای پرداخت این سفارش (${payCost.toLocaleString("fa-IR")} تومان) کافی نیست؛ لطفاً ابتدا کیف پول را شارژ کنید.`,
       402,
@@ -138,6 +147,8 @@ export async function PATCH(req: Request, ctx: Ctx) {
     paymentMethod?: string;
     deliveryStatus?: string;
     deliveryNote?: string;
+    rentPaidAt?: Date;
+    rentFee?: number;
   } = {};
 
   const addEvent = (message: string) => { events[0].message = message; };
@@ -185,6 +196,46 @@ export async function PATCH(req: Request, ctx: Ctx) {
       addEvent("میزبان تحویل کالا را ثبت کرد؛ منتظر تأیید دریافت مستأجر با کد یک‌بارمصرف.");
       await db.notification.create({ data: { userId: reservation.renterId, type: "RESERVATION", title: "کالا تحویل ثبت شد", body: `میزبان تحویل «${reservation.code}» را ثبت کرد؛ لطفاً سلامت کالا را در کارت «تأیید دریافت کالا» با کد یک‌بارمصرف تأیید کنید.`, link: "/rentals" } });
       break;
+    case "pay_rent": {
+      /* Explicit rent settlement («پرداخت اجاره») — RENTAL_ACTIVE, renter
+         only, ONE time per reservation (guarded by rentPaidAt). A TEST/sandbox
+         gateway payment: the rent (days × dailyPrice) is charged from the
+         renter's wallet, Overa keeps its 8% commission (PLATFORM_FEE → the
+         platform treasury account) and the remaining 92% is deposited into
+         the HOST's wallet. The reservation stays RENTAL_ACTIVE. */
+      if (reservation.rentPaidAt) {
+        return jsonError("اجارهٔ این سفارش قبلاً پرداخت شده است؛ پرداخت تکراری انجام نمی‌شود.", 409);
+      }
+      const fee = overaFee(reservation.subtotal);
+      const hostShare = reservation.subtotal - fee;
+      const platform = await ensurePlatformAccount();
+      dataExtra.rentPaidAt = new Date();
+      dataExtra.rentFee = fee;
+      dataExtra.paymentMethod = "CASH";
+      walletEntries.push(
+        { userId: reservation.renterId, type: "RENTAL_PAYMENT", amount: -reservation.subtotal, reference: reservation.code, description: `پرداخت هزینهٔ اجارهٔ روزانه (${reservation.days} روز × نرخ روزانه) ${reservation.code} — درگاه آزمایشی (شبیه‌سازی)` },
+        { userId: reservation.hostId, type: "RENTAL_PAYMENT", amount: hostShare, reference: reservation.code, description: `واریز مابقی هزینهٔ اجاره به کیف پول شما (${reservation.subtotal.toLocaleString("fa-IR")} تومان منهای ${OVERA_FEE_PERCENT.toLocaleString("fa-IR")}٪ کارمزد اٌوِرا = ${hostShare.toLocaleString("fa-IR")} تومان) ${reservation.code} — حالت شبیه‌سازی` },
+        { userId: platform.id, type: "PLATFORM_FEE", amount: fee, reference: reservation.code, description: `کارمزد اٌوِرا (${OVERA_FEE_PERCENT.toLocaleString("fa-IR")}٪ اجاره) سفارش ${reservation.code} — واریز به حساب پلتفرم (شبیه‌سازی)` },
+      );
+      balanceDelta[reservation.renterId] = (balanceDelta[reservation.renterId] ?? 0) - reservation.subtotal;
+      balanceDelta[reservation.hostId] = (balanceDelta[reservation.hostId] ?? 0) + hostShare;
+      balanceDelta[platform.id] = (balanceDelta[platform.id] ?? 0) + fee;
+      addEvent(
+        `پرداخت اجاره با درگاه آزمایشی انجام شد: ${reservation.subtotal.toLocaleString("fa-IR")} تومان از کیف پول مستأجر کسر، ${fee.toLocaleString("fa-IR")} تومان کارمزد اٌوِرا (${OVERA_FEE_PERCENT.toLocaleString("fa-IR")}٪) به حساب پلتفرم واریز و مابقی (${hostShare.toLocaleString("fa-IR")} تومان) به کیف پول میزبان واریز شد (Sandbox).`,
+      );
+      await db.notification.create({ data: { userId: reservation.hostId, type: "RESERVATION", title: "هزینهٔ اجاره به کیف پول شما واریز شد", body: `مستأجر هزینهٔ اجارهٔ «${reservation.code}» را پرداخت کرد؛ ${hostShare.toLocaleString("fa-IR")} تومان (مابعد کسر ${OVERA_FEE_PERCENT.toLocaleString("fa-IR")}٪ کارمزد اٌوِرا) به کیف پول شما واریز شد.`, link: "/host-dashboard" } });
+      await notifyAdmins(
+        db as unknown as NotifyDb,
+        {
+          type: "RESERVATION",
+          title: "درآمد جدید اٌوِرا (کارمزد اجاره)",
+          body: `سفارش «${reservation.code}» تسویه شد: ${fee.toLocaleString("fa-IR")} تومان کارمزد ${OVERA_FEE_PERCENT.toLocaleString("fa-IR")}٪ به کیف پول اٌوِرا واریز شد. جزئیات در «کیف پول و درآمد اٌوِرا».`,
+          link: "/admin-wallet",
+        },
+        [reservation.renterId, reservation.hostId],
+      );
+      break;
+    }
     case "request_return":
       dataExtra.returnRequestedAt = new Date();
       addEvent("مستأجر بازگشت کالا را ثبت کرد؛ منتظر بررسی و تأیید میزبان.");
@@ -297,9 +348,8 @@ export async function PATCH(req: Request, ctx: Ctx) {
     case "refuse_delivery": {
       // Renter inspected the item at hand-over, found it damaged and refuses
       // to take it («عدم تحویل و اعلام خسارت»): the WHOLE rental process is
-      // stopped, the escrowed deposit flows back to the renter's WALLET and a
-      // failed-rental comment is recorded on the host's reviews — with a
-      // cumulative counter that grows with every failed rental.
+      // stopped and the escrowed deposit flows back to the renter's WALLET.
+      // The rental ends UNSUCCESSFUL — the renter is invited to review it.
       dataExtra.deliveryStatus = "REFUSED_DAMAGE";
       const refuseNote = String(body.note ?? "").trim();
       if (refuseNote) dataExtra.deliveryNote = refuseNote;
@@ -331,23 +381,11 @@ export async function PATCH(req: Request, ctx: Ctx) {
         balanceDelta[reservation.renterId] = (balanceDelta[reservation.renterId] ?? 0) + reservation.deposit;
       }
       walletEntries.push(...refundEntries);
-      // Failed-rental comment on the host's reviews (cumulative counter —
-      // +1 because this refusal itself is persisted in the transaction below).
-      const failedCount =
-        (await db.reservation.count({
-          where: { hostId: reservation.hostId, deliveryStatus: "REFUSED_DAMAGE" },
-        })) + 1;
-      await createHostAutoComment({
-        listingId: reservation.listingId,
-        authorId: reservation.renterId,
-        reservationId: reservation.id,
-        rating: 1,
-        comment: `${faCountWord(failedCount)} اجاره ناموفق به دلیل وجود خسارت و عدم سازگاری با توضیحات و قوانین`,
-        hostId: reservation.hostId,
-        reservationCode: reservation.code,
-        title: "یک اجاره ناموفق در نظرات شما ثبت شد",
-      });
-      await db.notification.create({ data: { userId: reservation.hostId, type: "DISPUTE", title: "مستأجر کالا را تحویل ن گرفت", body: `مستأجر هنگام تحویل «${reservation.code}» عدم تحویل و خسارت اعلام کرد؛ فرآیند اجاره متوقف و ودیعه به کیف پول مستأجر واریز شد. یک اجاره ناموفق در بخش نظرات شما ثبت گردید.`, link: `/rental-lifecycle/${reservation.id}` } });
+      // No automatic «اجاره ناموفق» review is written anymore. This rental is
+      // UNSUCCESSFUL — the renter is invited to submit their own review
+      // (stars + comment) for it from /submit-review.
+      await db.notification.create({ data: { userId: reservation.renterId, type: "REVIEW", title: "اجاره ناکام ماند — دیدگاه خود را ثبت کنید", body: `فرآیند اجارهٔ «${reservation.code}» به‌علت اعلام خسارت هنگام تحویل متوقف و ودیعه به کیف پول شما بازگشت. لطفاً تجربهٔ خود را با تعداد ستاره و توضیح ثبت کنید.`, link: `/submit-review?reservation=${reservation.id}` } });
+      await db.notification.create({ data: { userId: reservation.hostId, type: "DISPUTE", title: "مستأجر کالا را تحویل ن گرفت", body: `مستأجر هنگام تحویل «${reservation.code}» عدم تحویل و خسارت اعلام کرد؛ فرآیند اجاره متوقف و ودیعه به کیف پول مستأجر واریز شد.`, link: `/rental-lifecycle/${reservation.id}` } });
       await notifyAdmins(
         db as unknown as NotifyDb,
         {

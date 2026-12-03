@@ -169,6 +169,11 @@ export async function PATCH(req: Request, ctx: Ctx) {
       await tx.notification.create({
         data: { userId: reservation.hostId, type: "DISPUTE", title: "رأی مدیریت صادر و اجرا شد", body: `پروندهٔ «${claim.title}»: رأی مدیریت اجرا و ودیعه تسویه شد؛ جزئیات در روند اجاره.`, link: `/rental-lifecycle/${reservation.id}` },
       });
+      // This rental ended UNSUCCESSFULLY (damage case) — the renter is
+      // invited to submit their own review (stars + comment) for it.
+      await tx.notification.create({
+        data: { userId: reservation.renterId, type: "REVIEW", title: "اجاره ناکام ماند — دیدگاه خود را ثبت کنید", body: `پروندهٔ خسارت «${claim.title}» تسویه شد. لطفاً تجربهٔ خود از اجارهٔ «${reservation.code}» را با تعداد ستاره و توضیح ثبت کنید.`, link: `/submit-review?reservation=${reservation.id}` },
+      });
 
       return claimUpd;
     }).catch((e: unknown) => {

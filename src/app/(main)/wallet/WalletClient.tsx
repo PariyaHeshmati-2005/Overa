@@ -600,29 +600,6 @@ export default function WalletClient({
                 );
               })}
             </div>
-            {/* Export Actions */}
-            <div className="flex items-center gap-space-xs shrink-0 self-end md:self-auto">
-              <button
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-label-sm font-semibold hover:bg-surface-container-high transition-all"
-                disabled
-                title="به‌زودی"
-              >
-                <span className="material-symbols-outlined text-[18px]">
-                  download
-                </span>
-                <span>خروجی اکسل</span>
-              </button>
-              <button
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-label-sm font-semibold hover:bg-surface-container-high transition-all"
-                disabled
-                title="به‌زودی"
-              >
-                <span className="material-symbols-outlined text-[18px]">
-                  picture_as_pdf
-                </span>
-                <span>گزارش PDF رسمی</span>
-              </button>
-            </div>
           </div>
           {/* Search & Date Filter Secondary Bar */}
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-space-sm pt-space-sm border-t border-surface-container-high">

@@ -11,15 +11,17 @@ import { db } from "@/lib/db";
  *  1. /item-details/:id → unknown or non-public listing returns a genuine
  *     HTTP 404 (rendering the branded /404 page body). Owner/admin previews
  *     still work because the page re-checks with the live session.
- *  2. /discounts and /admin-dashboard → guests get a genuine redirect (307)
- *     to the sign-in page with a `next` parameter. Signed-in users pass
- *     through; the pages re-validate server-side as defense in depth.
+ *  2. /discounts, /admin-dashboard and /admin-wallet → guests get a genuine
+ *     redirect (307) to the sign-in page with a `next` parameter. Signed-in
+ *     users pass through; the pages re-validate server-side as defense in
+ *     depth (both admin pages also require user.isAdmin).
  */
 
 const ITEM_RE = /^\/item-details\/([^/?#]+)/;
 const GATED_ROUTES: Record<string, string> = {
   "/discounts": "/signin-otp?next=%2Fdiscounts",
   "/admin-dashboard": "/signin-otp?next=%2Fadmin-dashboard",
+  "/admin-wallet": "/signin-otp?next=%2Fadmin-wallet",
 };
 
 /** Validate the session cookie against the DB (read-only, no writes). */
@@ -82,5 +84,10 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/item-details/:path*", "/discounts", "/admin-dashboard"],
+  matcher: [
+    "/item-details/:path*",
+    "/discounts",
+    "/admin-dashboard",
+    "/admin-wallet",
+  ],
 };

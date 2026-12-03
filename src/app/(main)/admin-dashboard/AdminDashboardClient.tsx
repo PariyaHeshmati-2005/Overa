@@ -102,6 +102,16 @@ type Stats = {
   notice: string;
 };
 
+/** Live summary of Overa's own revenue wallet (GET /api/admin/wallet). */
+type OveraWalletSummary = {
+  balance: number;
+  totalRevenue: number;
+  netIncome: number;
+  pendingPayouts: number;
+  thisMonth: number;
+  settledRentals: number;
+};
+
 const CLAIM_STATUS_LABELS: Record<string, string> = {
   OPEN: "اعلام خسارت جدید",
   COUNTER_EVIDENCE: "مستندات متقابل",
@@ -223,9 +233,34 @@ export default function AdminDashboardClient({
     }
   }, [showToast]);
 
+  const [walletData, setWalletData] = useState<OveraWalletSummary | null>(null);
+
+  /** Live revenue of the Overa platform wallet (کیف پول و درآمد اٌوِرا). */
+  const loadWallet = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/wallet", { cache: "no-store" });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error ?? "خطا در دریافت کیف پول اورا");
+      setWalletData({
+        balance: body.balance,
+        totalRevenue: body.totalRevenue,
+        netIncome: body.netIncome,
+        pendingPayouts: body.pendingPayouts,
+        thisMonth: body.thisMonth,
+        settledRentals: body.settledRentals,
+      });
+    } catch {
+      /* The CTA falls back to a neutral state; the dedicated page retries. */
+    }
+  }, []);
+
   useEffect(() => {
     loadStats();
   }, [loadStats]);
+
+  useEffect(() => {
+    loadWallet();
+  }, [loadWallet]);
 
   async function patchJson(url: string, body: unknown) {
     const res = await fetch(url, {
@@ -467,16 +502,6 @@ export default function AdminDashboardClient({
               </span>
               <span className="hidden sm:inline">به‌روزرسانی آنی</span>
             </button>
-            <button
-              className="flex items-center gap-1.5 px-3 py-2 bg-surface-container text-on-surface text-xs font-bold rounded-xl hover:bg-surface-container-highest border border-outline-variant/40 transition-all"
-              disabled
-              title="به‌زودی"
-            >
-              <span className="material-symbols-outlined text-sm">
-                download
-              </span>
-              <span className="hidden sm:inline">خروجی اکسل و PDF</span>
-            </button>
           </div>
         </div>
       </div>
@@ -493,40 +518,30 @@ export default function AdminDashboardClient({
               </span>
               <span>داشبورد کلان و تحلیل مالی</span>
             </Link>
+            {/* Overa's own revenue wallet — managed by the platform admin,
+                NOT part of anyone's personal panel. */}
             <Link
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-on-surface-variant hover:text-m3-primary hover:bg-surface-container transition-colors"
-              href="/rentals"
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold text-on-surface-variant hover:text-m3-primary hover:bg-surface-container transition-colors"
+              href="/admin-wallet"
             >
               <span className="material-symbols-outlined text-base">
-                assignment
+                account_balance_wallet
               </span>
-              <span>مدیریت قراردادهای جاری</span>
-              {stats && (
-                <span className="bg-primary-container/10 text-m3-primary text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-                  {faNumber(stats.activeRentals)} فعال
+              <span>کیف پول و میزان درآمد اٌوِرا</span>
+              {walletData && (
+                <span className="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-1.5 py-0.5 rounded-full border border-emerald-200">
+                  {faToman(walletData.balance)} تومان
                 </span>
               )}
             </Link>
             <Link
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-on-surface-variant hover:text-m3-primary hover:bg-surface-container transition-colors"
-              href="/my-items"
+              href="/arbitration-panel"
             >
               <span className="material-symbols-outlined text-base">
-                verified_user
+                balance
               </span>
-              <span>صف تایید آگهی و احراز</span>
-              <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-                {faNumber(listings.length)} معلق
-              </span>
-            </Link>
-            <Link
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-on-surface-variant hover:text-m3-primary hover:bg-surface-container transition-colors"
-              href="/wallet"
-            >
-              <span className="material-symbols-outlined text-base">
-                account_balance_wallet
-              </span>
-              <span>صندوق ودیعه امانی (Escrow)</span>
+              <span>پنل داوری و مدیریت خسارت</span>
             </Link>
             <Link
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-on-surface-variant hover:text-m3-primary hover:bg-surface-container transition-colors"
@@ -678,6 +693,64 @@ export default function AdminDashboardClient({
             </div>
           </div>
         </section>
+
+        {/* 2.2 OVERA REVENUE WALLET — the platform's own income (8% commission)
+            lives here, managed by اورا's admin from a dedicated page above the
+            products & database management module. */}
+        <Link
+          href="/admin-wallet"
+          className="group relative overflow-hidden block rounded-2xl bg-gradient-to-l from-m3-primary via-primary-container to-primary-container text-white shadow-lg shadow-m3-primary/25 hover:shadow-xl hover:shadow-m3-primary/30 transition-all hover:-translate-y-0.5"
+        >
+          <div
+            className="absolute inset-0 opacity-20 pointer-events-none"
+            style={{
+              backgroundImage:
+                "radial-gradient(circle at 88% 30%, rgba(255,255,255,.5) 0, transparent 40%)",
+            }}
+          ></div>
+          <div className="relative flex flex-col sm:flex-row items-stretch sm:items-center gap-4 p-5">
+            <div className="size-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <span className="material-symbols-outlined text-2xl">
+                account_balance_wallet
+              </span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-base font-extrabold flex items-center gap-2 flex-wrap">
+                کیف پول و میزان درآمد اٌوِرا
+                <span className="text-[10px] font-bold bg-white/20 rounded-full px-2 py-0.5">
+                  ویژهٔ مدیر اٌوِرا
+                </span>
+              </h3>
+              <p className="text-xs text-white/80 mt-1 leading-relaxed">
+                درآمد لحظه‌ای پلتفرم (کارمزد ۸٪ اجاره‌ها)، درآمد خالص، برداشت به
+                حساب بانکی و نمودار روند ماهانه — همه در یک صفحه.
+              </p>
+            </div>
+            <div className="flex items-center gap-4 shrink-0">
+              <div className="text-left">
+                <p className="text-[11px] font-bold text-white/75">
+                  موجودی درآمد اٌوِرا (لحظه‌ای)
+                </p>
+                <p className="text-xl font-black tracking-tight">
+                  {walletData ? faToman(walletData.balance) : "…"}
+                  <span className="text-[10px] font-semibold text-white/80 mr-1">
+                    تومان
+                  </span>
+                </p>
+                <p className="text-[10px] text-white/70 font-semibold">
+                  {walletData
+                    ? `درآمد خالص: ${faToman(walletData.netIncome)} تومان • این ماه: ${faToman(walletData.thisMonth)} تومان`
+                    : "همگام‌سازی با دفتر اٌوِرا…"}
+                </p>
+              </div>
+              <span className="size-10 rounded-xl bg-white text-m3-primary flex items-center justify-center shadow-md group-hover:-translate-x-1 transition-transform">
+                <span className="material-symbols-outlined text-xl">
+                  arrow_back
+                </span>
+              </span>
+            </div>
+          </div>
+        </Link>
 
         {/* 2.5 PRODUCTS MANAGEMENT — full catalog with search, filters and
             lifecycle actions (server-side guarded; every action is audited). */}

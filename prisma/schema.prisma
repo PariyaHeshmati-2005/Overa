@@ -37,6 +37,9 @@ model User {
   tosAcceptedAt  DateTime?
   kycStatus     String   @default("UNVERIFIED") // UNVERIFIED | PENDING | VERIFIED | REJECTED
   walletBalance Int      @default(0) // Toman, application ledger only (sandbox)
+  // Marks the OVERA PLATFORM account (the treasury that collects the 8%
+  // rental commission). Hidden from user lists; managed from /admin-wallet.
+  isPlatform    Boolean  @default(false)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -221,9 +224,14 @@ model Reservation {
   // contract; the host's approval is the plain state-machine action.
   signedByRenterAt DateTime?
   // Payment method recorded at the pay stage. The pay stage now escrows the
-  // DEPOSIT (ودیعه) only; the daily-rate rent is charged after the renter's
-  // receipt confirmation (OTP flow). "CASH" is the only method for new orders.
+  // DEPOSIT (ودیعه) only; the daily-rate rent is charged by the renter's
+  // explicit «پرداخت اجاره» action (pay_rent) AFTER the receipt confirmation
+  // (OTP flow). "CASH" is the only method for new orders.
   paymentMethod   String    @default("CASH")
+  // Rent settlement: timestamp + recorded 8% Overa commission (Toman) of the
+  // explicit rent payment (pay_rent, RENTAL_ACTIVE). Null = rent not paid yet.
+  rentPaidAt      DateTime?
+  rentFee         Int?
   // Delivery inspection outcome recorded at the DELIVERED stage (renter side):
   // PENDING | ACCEPTED_CLEAN | REFUSED_DAMAGE
   deliveryStatus String @default("PENDING")
