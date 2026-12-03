@@ -643,58 +643,7 @@ export default function AdminDashboardClient({
             )}
           </div>
         </section>
-
-        {/* 2. QUICK INSPECTOR BAR (sandbox-labelled) */}
-        <section className="bg-surface-container-lowest rounded-2xl p-5 border border-outline-variant/50 shadow-sm">
-          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
-            <div className="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-              <div className="flex items-center gap-2">
-                <div className="size-9 rounded-xl bg-m3-primary/10 text-m3-primary flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-xl">
-                    manage_search
-                  </span>
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-on-surface">
-                    ابزار بازرسی سریع هویت و تراکنش
-                  </h3>
-                  <p className="text-[11px] text-on-surface-variant">
-                    استعلام مستقیم سامانه ثبت‌احوال، شاهکار و فیلترهای ضدتقلب
-                  </p>
-                </div>
-              </div>
-              <div className="flex-1 flex items-center bg-surface-container-low border border-outline-variant/60 rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-m3-primary focus-within:border-m3-primary">
-                <span className="material-symbols-outlined text-m3-outline text-lg ml-2">
-                  person_search
-                </span>
-                <input
-                  className="bg-transparent border-none text-xs text-on-surface placeholder:text-on-surface-variant focus:outline-none w-full p-0"
-                  placeholder="ورود کد ملی (۱۰ رقم) / شماره موبایل (۰۹...) / کد رهگیری سفارش..."
-                  type="text"
-                />
-                <button
-                  className="bg-m3-primary text-white text-xs font-bold px-3 py-1 rounded-lg hover:bg-primary-container shrink-0 transition-colors"
-                  disabled
-                  title="به‌زودی"
-                >
-                  استعلام فوری
-                </button>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0">
-              <div className="flex items-center gap-2 bg-primary-fixed/40 text-on-primary-fixed-variant border border-m3-primary/20 px-3 py-2 rounded-xl text-xs font-semibold shrink-0">
-                <span className="material-symbols-outlined text-m3-primary text-base">
-                  science
-                </span>
-                <span>
-                  درگاه‌ها و استعلام‌های بیرونی در این نسخه شبیه‌سازی هستند
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 2.2 OVERA REVENUE WALLET — the platform's own income (8% commission)
+        {/* 2 OVERA REVENUE WALLET — the platform's own income (8% commission)
             lives here, managed by اورا's admin from a dedicated page above the
             products & database management module. */}
         <Link
@@ -752,7 +701,7 @@ export default function AdminDashboardClient({
           </div>
         </Link>
 
-        {/* 2.5 PRODUCTS MANAGEMENT — full catalog with search, filters and
+        {/* 2.2 PRODUCTS MANAGEMENT — full catalog with search, filters and
             lifecycle actions (server-side guarded; every action is audited). */}
         <section className="bg-surface-container-lowest rounded-2xl p-5 border border-outline-variant/50 shadow-sm">
           <div className="flex flex-col gap-4">

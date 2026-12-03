@@ -958,11 +958,13 @@ export default function WalletClient({
         <div className="lg:col-span-5 rounded-xl bg-surface-container-high/40 p-space-lg shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-2 mb-space-md">
-              <div className="w-10 h-10 rounded-xl bg-m3-primary text-on-primary flex items-center justify-center">
-                <span className="material-symbols-outlined text-[22px]">
-                  shield_with_heart
-                </span>
-              </div>
+              <div className="w-11 h-11 rounded-2xl from-primary to-primary-light flex items-center justify-center text-white shadow-md shadow-primary/20 group-hover:scale-105 transition-transform duration-200 overflow-hidden">
+                  <img
+                  src="/assets/img/overa_logo_transparent.png"
+                  alt="لوگوی اورا"
+                  className="w-full h-full object-contain"
+                  />
+                </div>
               <div>
                 <h2 className="text-headline-sm font-bold text-on-surface">
                   سازوکار صندوق امن ودیعه (Escrow)
