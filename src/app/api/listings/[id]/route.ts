@@ -143,7 +143,9 @@ export async function PATCH(req: Request, ctx: Ctx) {
         await tx.listingImage.createMany({
           data: submittedImages.map((img: string, i: number) => ({
             listingId: id,
-            url: img.startsWith("/") ? img : `/assets/img/${img}`,
+            url: img.startsWith("/") || img.startsWith("https://res.cloudinary.com/")
+              ? img
+              : `/assets/img/${img}`,
             sortOrder: i,
           })),
         });
