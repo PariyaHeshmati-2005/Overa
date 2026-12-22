@@ -134,11 +134,8 @@ const STEPS: { num: 1 | 2 | 3 | 4; title: string }[] = [
 
 const PERCENTS = ["۲۵٪", "۵۰٪", "۷۵٪", "۱۰۰٪"];
 
-/** Device uploads are stored under public/uploads, which does NOT persist on
- *  serverless hosting (e.g. Vercel). Until a cloud store (Vercel Blob /
- *  Cloudinary) is wired up, the device-upload button stays hidden and only
- *  the sample images remain selectable. Flip to true to re-enable. */
-const DEVICE_UPLOAD_ENABLED = false;
+/** Uploads are stored in durable Cloudinary storage (not the serverless disk). */
+const DEVICE_UPLOAD_ENABLED = true;
 const WIDTHS = ["25%", "50%", "75%", "100%"];
 
 const PROVINCES = ["تهران", "البرز", "اصفهان", "فارس", "خراسان رضوی"];
@@ -313,18 +310,22 @@ export default function CreateListingWizard({
           toast.error(`حجم «${file.name}» بیش از ۱۵ مگابایت است.`);
           continue;
         }
-        const dataUrl = await compressImage(file);
-        const res = await fetch("/api/uploads", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ dataUrl }),
-        });
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          toast.error(payload?.error ?? "آپلود تصویر ممکن نشد.");
-          continue;
+        try {
+          const dataUrl = await compressImage(file);
+          const res = await fetch("/api/uploads", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ dataUrl }),
+          });
+          const payload = await res.json().catch(() => ({}));
+          if (!res.ok || typeof payload.url !== "string") {
+            toast.error(payload?.error ?? `آپلود «${file.name}» انجام نشد.`);
+            continue;
+          }
+          added.push(payload.url);
+        } catch {
+          toast.error(`آپلود «${file.name}» با خطا روبه‌رو شد؛ دوباره تلاش کنید.`);
         }
-        added.push(payload.url as string);
       }
       if (added.length > 0) {
         update({ images: [...form.images, ...added] });
@@ -1200,14 +1201,13 @@ export default function CreateListingWizard({
               </div>
               <div className="space-y-1">
                 <p className="text-sm font-bold text-on-surface">
-                  عکس وسیله خود را از نمونه‌های آماده انتخاب کنید
+                  عکس واقعی وسیله را از کامپیوتر یا نمونه‌های آماده انتخاب کنید
                 </p>
                 <p className="text-xs text-m3-tertiary">
-                  تا ۸ تصویر از نمونه‌های آماده زیر انتخاب کنید (JPEG/PNG/WEBP)
+                  حداکثر ۸ تصویر؛ فرمت‌های JPEG، PNG و WEBP (هر فایل حداکثر ۱۵ مگابایت)
                 </p>
               </div>
-              {/* Real device file picker — hidden until a cloud store is
-                  wired up (see DEVICE_UPLOAD_ENABLED above). */}
+              {/* Device picker — files are compressed in the browser and saved to durable cloud storage. */}
               {DEVICE_UPLOAD_ENABLED ? (
                 <>
                   <input
@@ -2743,9 +2743,8 @@ function toFa(n: number): string {
 }
 
 /**
- * Downscale + JPEG-compress a picked image file in the browser (max 1600px
- * on the long edge, quality 0.85) and return a JPEG data URL. Keeps mobile
- * uploads small without changing the visual quality of the listing.
+ * Downscale + JPEG-compress a picked image file in the browser (max 1440px
+ * on the long edge, quality 0.78) and return a compact JPEG data URL.
  */
 async function compressImage(file: File): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -2761,7 +2760,7 @@ async function compressImage(file: File): Promise<string> {
       el.onerror = () => reject(new Error("decode-failed"));
       el.src = dataUrl;
     });
-    const maxEdge = 1600;
+    const maxEdge = 1440;
     const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
     const w = Math.max(1, Math.round(img.width * scale));
     const h = Math.max(1, Math.round(img.height * scale));
@@ -2771,7 +2770,7 @@ async function compressImage(file: File): Promise<string> {
     const ctx = canvas.getContext("2d");
     if (!ctx) return dataUrl;
     ctx.drawImage(img, 0, 0, w, h);
-    return canvas.toDataURL("image/jpeg", 0.85);
+    return canvas.toDataURL("image/jpeg", 0.78);
   } catch {
     // Canvas decode failed (e.g. exotic format) — send the original data URL
     // and let the server's mime/size validation decide.
