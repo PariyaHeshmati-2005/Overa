@@ -140,7 +140,9 @@ export async function POST(req: Request) {
         status,
         images: {
           create: images.map((img, i) => ({
-            url: String(img).startsWith("/") ? String(img) : `/assets/img/${img}`,
+            url: String(img).startsWith("/") || String(img).startsWith("https://res.cloudinary.com/")
+              ? String(img)
+              : `/assets/img/${img}`,
             sortOrder: i,
           })),
         },
