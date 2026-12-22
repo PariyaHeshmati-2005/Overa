@@ -83,7 +83,11 @@ export async function POST(req: Request) {
     .digest("hex");
 
   const form = new FormData();
-  form.set("file", new Blob([bytes], { type: imageType.mime }), `listing-${crypto.randomUUID()}.${imageType.ext}`);
+  const fileBuffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+  form.set("file", new Blob([fileBuffer], { type: imageType.mime }), `listing-${crypto.randomUUID()}.${imageType.ext}`);
   form.set("api_key", apiKey);
   form.set("timestamp", String(timestamp));
   form.set("folder", folder);
