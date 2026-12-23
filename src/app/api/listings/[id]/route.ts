@@ -3,6 +3,7 @@ import { jsonError, jsonOk, requireUser } from "@/lib/api";
 import { getCurrentUser } from "@/lib/auth";
 import { normalizeBlockedRangesInput } from "@/lib/jalali";
 import { buildListingSearchKey } from "@/lib/persian";
+import { normalizeListingImages } from "@/lib/listing-images";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -100,12 +101,11 @@ export async function PATCH(req: Request, ctx: Ctx) {
   // ---- Image validation (server-side, BEFORE any database write) ----
   // Mirrors the wizard's frontend rule so direct API calls cannot bypass it:
   // usable images only (non-empty strings), max 8 — same cap as creation.
-  const submittedImages = Array.isArray(body.images)
-    ? body.images
-        .map((img: unknown) => String(img).trim())
-        .filter((img: string) => img.length > 0)
-        .slice(0, 8)
+  const parsedImages = Array.isArray(body.images)
+    ? normalizeListingImages(body.images)
     : null;
+  if (parsedImages?.error) return jsonError(parsedImages.error, 413);
+  const submittedImages = parsedImages?.images ?? null;
   // Effective status AFTER this request (the transition was validated above).
   const nextStatus =
     typeof data.status === "string" ? data.status : listing.status;
@@ -141,11 +141,9 @@ export async function PATCH(req: Request, ctx: Ctx) {
       await tx.listingImage.deleteMany({ where: { listingId: id } });
       if (submittedImages.length) {
         await tx.listingImage.createMany({
-          data: submittedImages.map((img: string, i: number) => ({
+          data: submittedImages.map((url: string, i: number) => ({
             listingId: id,
-            url: img.startsWith("/") || img.startsWith("https://res.cloudinary.com/")
-              ? img
-              : `/assets/img/${img}`,
+            url,
             sortOrder: i,
           })),
         });
