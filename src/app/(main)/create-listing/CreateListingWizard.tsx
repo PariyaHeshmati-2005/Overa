@@ -134,7 +134,7 @@ const STEPS: { num: 1 | 2 | 3 | 4; title: string }[] = [
 
 const PERCENTS = ["۲۵٪", "۵۰٪", "۷۵٪", "۱۰۰٪"];
 
-/** Uploads are stored in durable Cloudinary storage (not the serverless disk). */
+/** Device photos are compressed in the browser and saved with the listing in the database. */
 const DEVICE_UPLOAD_ENABLED = true;
 const WIDTHS = ["25%", "50%", "75%", "100%"];
 
@@ -220,7 +220,7 @@ export default function CreateListingWizard({
   const [showAllImages, setShowAllImages] = useState(false);
   const [rentalDaysEst, setRentalDaysEst] = useState(10);
   const [newAccessory, setNewAccessory] = useState("");
-  /** Local-device uploads in flight (files read, resized, then POSTed). */
+  /** Number of local-device photos currently being prepared in the browser. */
   const [uploadingCount, setUploadingCount] = useState(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // In-progress Jalali block-range selection (first click = start, second = end).
@@ -285,10 +285,9 @@ export default function CreateListingWizard({
   }
 
   /**
-   * Pick images from the device (phone or laptop) via the native file picker.
-   * Each photo is downscaled to max 1600px and JPEG-compressed in the browser
-   * (keeps uploads small on mobile data), then saved through /api/uploads and
-   * attached to the listing like any sample image.
+   * Read photos directly from the user's device, compress them in the browser,
+   * and keep the compact data URLs in the form. They are permanently written
+   * to the existing database when the user saves the draft or submits the ad.
    */
   async function handleFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -297,40 +296,33 @@ export default function CreateListingWizard({
       toast.error("حداکثر ۸ تصویر می‌توانید انتخاب کنید.");
       return;
     }
+
     const picked = Array.from(files).slice(0, room);
     setUploadingCount(picked.length);
     const added: string[] = [];
+
     try {
       for (const file of picked) {
         if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
-          toast.error(`«${file.name}» تصویر معتبری نیست (JPEG/PNG/WEBP).`);
+          toast.error(`«${file.name}» معتبر نیست؛ فقط JPG، PNG یا WEBP انتخاب کنید.`);
           continue;
         }
         if (file.size > 15 * 1024 * 1024) {
           toast.error(`حجم «${file.name}» بیش از ۱۵ مگابایت است.`);
           continue;
         }
+
         try {
-          const dataUrl = await compressImage(file);
-          const res = await fetch("/api/uploads", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ dataUrl }),
-          });
-          const payload = await res.json().catch(() => ({}));
-          if (!res.ok || typeof payload.url !== "string") {
-            toast.error(payload?.error ?? `آپلود «${file.name}» انجام نشد.`);
-            continue;
-          }
-          added.push(payload.url);
+          added.push(await compressImage(file));
         } catch {
-          toast.error(`آپلود «${file.name}» با خطا روبه‌رو شد؛ دوباره تلاش کنید.`);
+          toast.error(`فشرده‌سازی «${file.name}» انجام نشد؛ عکس دیگری انتخاب کنید.`);
         }
       }
+
       if (added.length > 0) {
         update({ images: [...form.images, ...added] });
         toast.success(
-          `${faNumber(added.length)} تصویر از دستگاه شما اضافه شد.`,
+          `${faNumber(added.length)} تصویر آماده شد؛ برای ذخیره دائمی «ذخیره موقت» یا «ثبت نهایی» را بزنید.`,
         );
       }
     } catch {
@@ -1204,10 +1196,10 @@ export default function CreateListingWizard({
                   عکس واقعی وسیله را از کامپیوتر یا نمونه‌های آماده انتخاب کنید
                 </p>
                 <p className="text-xs text-m3-tertiary">
-                  حداکثر ۸ تصویر؛ فرمت‌های JPEG، PNG و WEBP (هر فایل حداکثر ۱۵ مگابایت)
+                  حداکثر ۸ تصویر؛ JPG، PNG یا WEBP (هر فایل حداکثر ۱۵ مگابایت). تصاویر هنگام انتخاب فشرده می‌شوند.
                 </p>
               </div>
-              {/* Device picker — files are compressed in the browser and saved to durable cloud storage. */}
+              {/* Device picker — photos are prepared locally and saved with the listing in the database. */}
               {DEVICE_UPLOAD_ENABLED ? (
                 <>
                   <input
@@ -1228,7 +1220,7 @@ export default function CreateListingWizard({
                       upload_file
                     </span>
                     {uploadingCount > 0
-                      ? `در حال آپلود ${faNumber(uploadingCount)} تصویر…`
+                      ? `در حال آماده‌سازی ${faNumber(uploadingCount)} تصویر…`
                       : form.images.length >= 8
                         ? "سقف ۸ تصویر تکمیل است"
                         : "انتخاب فایل از دستگاه (گوشی / لپ‌تاپ)"}
@@ -2743,37 +2735,60 @@ function toFa(n: number): string {
 }
 
 /**
- * Downscale + JPEG-compress a picked image file in the browser (max 1440px
- * on the long edge, quality 0.78) and return a compact JPEG data URL.
+ * Resize and JPEG-compress a picked photo to a maximum of 220 KB, then
+ * return a compact data URL suitable for storing in the listing database.
  */
 async function compressImage(file: File): Promise<string> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
+  const sourceUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("read-failed"));
+    };
     reader.onerror = () => reject(new Error("read-failed"));
     reader.readAsDataURL(file);
   });
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("decode-failed"));
-      el.src = dataUrl;
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("decode-failed"));
+    el.src = sourceUrl;
+  });
+
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("canvas-unavailable");
+
+  const baseScale = Math.min(1, 1280 / Math.max(img.width, img.height));
+  const qualities = [0.76, 0.68, 0.60, 0.55, 0.50, 0.46, 0.42, 0.38];
+
+  for (let attempt = 0; attempt < qualities.length; attempt += 1) {
+    const scale = baseScale * Math.pow(0.88, Math.floor(attempt / 3));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+    canvas.width = width;
+    canvas.height = height;
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, "image/jpeg", qualities[attempt]);
     });
-    const maxEdge = 1440;
-    const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
-    const w = Math.max(1, Math.round(img.width * scale));
-    const h = Math.max(1, Math.round(img.height * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return dataUrl;
-    ctx.drawImage(img, 0, 0, w, h);
-    return canvas.toDataURL("image/jpeg", 0.78);
-  } catch {
-    // Canvas decode failed (e.g. exotic format) — send the original data URL
-    // and let the server's mime/size validation decide.
-    return dataUrl;
+    if (!blob) continue;
+
+    if (blob.size <= 220 * 1024) {
+      return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === "string") resolve(reader.result);
+          else reject(new Error("encode-failed"));
+        };
+        reader.onerror = () => reject(new Error("encode-failed"));
+        reader.readAsDataURL(blob);
+      });
+    }
   }
+
+  throw new Error("image-too-large");
 }
