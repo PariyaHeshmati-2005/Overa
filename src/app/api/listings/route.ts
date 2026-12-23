@@ -3,6 +3,7 @@ import { jsonError, jsonOk, parseIntSafe, requireUser } from "@/lib/api";
 import { getCurrentUser } from "@/lib/auth";
 import { normalizeBlockedRangesInput } from "@/lib/jalali";
 import { buildListingSearchKey } from "@/lib/persian";
+import { normalizeListingImages } from "@/lib/listing-images";
 
 /** GET /api/listings?q=&category=&city=&min=&max=&sort=&instant=&mine=&status= */
 export async function GET(req: Request) {
@@ -94,10 +95,9 @@ export async function POST(req: Request) {
     // Server-side image rule (mirrors the wizard's frontend validation so a
     // direct API call cannot bypass it): a FINAL submission must carry at
     // least one usable image; a DRAFT may still be saved without any. Max 8.
-    const images: string[] = (Array.isArray(body.images) ? body.images : [])
-      .map((img: unknown) => String(img).trim())
-      .filter((img: string) => img.length > 0)
-      .slice(0, 8);
+    const parsedImages = normalizeListingImages(body.images);
+    if (parsedImages.error) return jsonError(parsedImages.error, 413);
+    const images = parsedImages.images;
     const status = body.submit ? "PENDING" : "DRAFT";
     if (status === "PENDING" && images.length < 1) {
       return jsonError(
@@ -139,12 +139,7 @@ export async function POST(req: Request) {
         instantBook: Boolean(body.instantBook),
         status,
         images: {
-          create: images.map((img, i) => ({
-            url: String(img).startsWith("/") || String(img).startsWith("https://res.cloudinary.com/")
-              ? String(img)
-              : `/assets/img/${img}`,
-            sortOrder: i,
-          })),
+          create: images.map((url, i) => ({ url, sortOrder: i })),
         },
       },
       include: { images: true },
