@@ -4,7 +4,7 @@
 consents (18+ age + TOS, server-validated + stored), server-side minimum-one
 image rule for listing submit/edit, commission copy (8% host / 4% renter with
 wallet ledger row), insurance/fleet/24-7 copy removed, promissory pages
-guide-only banners, device uploads hidden pending cloud storage.
+guide-only banners, compressed device-photo uploads stored in PostgreSQL.
 
 ## Current phase
 
@@ -42,11 +42,12 @@ guide-only banners, device uploads hidden pending cloud storage.
 
 - OTP SMS delivery: demo mode until `SMS_PROVIDER_API_KEY` + provider path.
 - Payments/escrow/payouts: sandbox adapter, labelled everywhere; no provider.
-- Image uploads: work against the local runtime (`public/uploads` via
-  `/api/uploads`) but the device-upload button is HIDDEN in the UI
-  (`DEVICE_UPLOAD_ENABLED = false`) because local disk storage is not
-  durable on serverless hosts (Vercel) — only sample images stay
-  selectable until Vercel Blob / Cloudinary is connected.
+- Device image uploads: enabled without a separate storage account.
+  Photos are compressed in the browser (maximum 220 KB each, up to 8) and
+  saved in the existing PostgreSQL `ListingImage.url` text field together
+  with the listing. Listing cards and detail galleries render these data URLs
+  directly. This is a lightweight demo approach; for a high-volume production
+  marketplace, move binary assets to dedicated object storage.
 - Chat realtime: 4s polling (Vercel-compatible) instead of WebSockets.
 - `/404` and `/500` direct URLs return their HTTP status codes (by design);
   browsers render the full page designs.
@@ -69,8 +70,8 @@ bun run build           # verified passing
    `docs/DEPLOYMENT.md` §1–3.
 2. Push to GitHub; confirm the CI workflow is green.
 3. If going to Vercel: provision a hosted database and set `DATABASE_URL`.
-4. Later integrations: SMS provider, payment gateway sandbox, object storage
-   (each documented in `docs/ARCHITECTURE.md` §10).
+4. Later integrations: SMS provider and payment gateway; dedicated object storage
+   is optional if image volume grows beyond the demo-scale database approach.
 
 ## Assumptions the next session must not silently change
 
